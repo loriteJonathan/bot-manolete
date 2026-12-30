@@ -10,9 +10,7 @@ try:
 except ImportError:
     ZoneInfo = None
 
-TELEGRAM_TOKEN = (
-    os.getenv("TELEGRAM_TOKEN") or "2096960353:AAFVozuRfP-FBRaqovGF8DiFF6Dm3tMXYnY"
-).strip()
+TELEGRAM_TOKEN = (os.getenv("TELEGRAM_TOKEN") or "").strip()
 GROQ_API_KEY = (os.getenv("GROQ_API_KEY") or "").strip()
 
 PREFERRED_MODELS = [
@@ -147,6 +145,10 @@ def ask_groq(conv_key, sender_name, prompt, models_list, reply_context=None):
 
 
 def main():
+    if not TELEGRAM_TOKEN or not GROQ_API_KEY:
+        print("❌ Faltan TELEGRAM_TOKEN o GROQ_API_KEY en las variables de entorno.")
+        return
+
     print("🤖 Bot MANOLETE iniciado | Esperando 10s...")
     time.sleep(10)
     try:

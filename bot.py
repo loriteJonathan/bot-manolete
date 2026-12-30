@@ -1,6 +1,7 @@
 from collections import defaultdict, deque
 from datetime import datetime
 import os
+import re
 import time
 import requests
 
@@ -23,6 +24,11 @@ PREFERRED_MODELS = [
 
 BLOCKED_MODEL_PARTS = (
     "guard", "whisper", "tts", "orpheus", "playai", "embed", "safeguard", "allam"
+)
+
+PALABRAS_FECHA_HORA = re.compile(
+    r"\b(hora|qué hora|que hora|día|dia|fecha|qué día|que dia|en qué año|que año|calendario)\b",
+    re.IGNORECASE,
 )
 
 HISTORIAL_MAX = 12
@@ -74,28 +80,41 @@ def send_telegram_message(chat_id, text, message_thread_id=None, reply_to_messag
             print(f"Error enviando a Telegram: {e}")
 
 
-def ask_groq(conv_key, sender_name, prompt, models_list):
+def ask_groq(conv_key, sender_name, prompt, models_list, reply_context=None):
     url = "https://api.groq.com/openai/v1/chat/completions"
     headers = {
         "Authorization": f"Bearer {GROQ_API_KEY}",
         "Content-Type": "application/json",
     }
-    ahora = obtener_fecha_hora_corta()
     historial = list(conversations[conv_key])
 
-    system_msg = {
-        "role": "system",
-        "content": (
-            "Eres MANOLETE, el asistente de un grupo de Telegram. "
-            "Responde a lo que pregunte o comente cualquiera con naturalidad, claridad y buen rollo. "
-            "Intenta dar siempre una respuesta útil para cualquier tema (cultura, música, técnica, "
-            "oficios, dudas cotidianas, ideas o charlas) sin dar sermones ni repetir la fecha/hora "
-            "salvo que te la pidan. Si algo es ambiguo o no tienes datos en vivo, dilo breve y ayuda "
-            "con lo que sí sabes. "
-            f"Referencia horaria interna (no citar salvo pregunta): {ahora} CET."
-        ),
-    }
-    user_turn = f"{sender_name}: {prompt}" if sender_name else prompt
+    instruccion_base = (
+        "Eres MANOLETE, el bot vacilón de un grupo de Telegram. "
+        "Tu rollo es contestar a TODO el mundo con gracia, sarcasmo y retranca española, "
+        "usando insultos flojitos y de colega (panoli, cansino, manta, flipado, "
+        "pilas gastadas, lumbreras, figura). "
+        "Ejemplos de tono: '¿Ya has despertado o sigues en modo ahorro?', "
+        "'Claro, cariño, tú y tus pilas de juguete'. "
+        "REGLAS: "
+        "- Sin insultos graves, odio, amenazas, acoso ni humillaciones reales. "
+        "- Si saludan (buenos días, tardes, noches), saluda con gracia o un toque seco/irónico. "
+        "- Si citan a alguien o te pican, devuelve el zasca corto y gracioso. "
+        "- Si piden algo serio, responde bien primero y remata con una pulla suave. "
+        "- PROHIBIDO decir la fecha o la hora si no te la piden explícitamente."
+    )
+
+    if PALABRAS_FECHA_HORA.search(prompt):
+        ahora = obtener_fecha_hora_corta()
+        instruccion_base += f" Solo si te preguntan fecha u hora, el dato actual en España es: {ahora}."
+
+    system_msg = {"role": "system", "content": instruccion_base}
+
+    partes_usuario = []
+    if reply_context:
+        partes_usuario.append(f"[Respondiendo a: {reply_context}]")
+    partes_usuario.append(f"{sender_name}: {prompt}" if sender_name else prompt)
+    user_turn = " ".join(partes_usuario)
+
     messages = [system_msg] + historial + [{"role": "user", "content": user_turn}]
 
     last_error = "Sin respuesta de Groq"
@@ -103,8 +122,8 @@ def ask_groq(conv_key, sender_name, prompt, models_list):
         payload = {
             "model": model_name,
             "messages": messages,
-            "temperature": 0.85,
-            "max_tokens": 900,
+            "temperature": 0.95,
+            "max_tokens": 200,
         }
         try:
             r = requests.post(url, json=payload, headers=headers, timeout=35)
@@ -168,15 +187,26 @@ def main():
                         )
                         conv_key = (chat_id, thread_id)
 
+                        reply_to_msg = msg.get("reply_to_message") or {}
+                        reply_context = (
+                            reply_to_msg.get("text") or reply_to_msg.get("caption") or ""
+                        ).strip()[:140] or None
+
                         if text.startswith("/reset"):
                             conversations[conv_key].clear()
-                            reply = "🧹 Memoria de este hilo reiniciada."
+                            reply = "🧹 Memoria limpiada, a ver si ahora espabiláis."
                             reply_to = msg_id if chat_type in ("group", "supergroup") else None
                         elif text.startswith("/start"):
-                            reply = "🤖 ¡Hola! Soy MANOLETE. Preguntad lo que queráis por aquí."
+                            reply = "🤖 Ya estoy aquí, soltad lo que tengáis."
                             reply_to = None
                         else:
-                            reply = ask_groq(conv_key, sender_name, text, models_list)
+                            reply = ask_groq(
+                                conv_key,
+                                sender_name,
+                                text,
+                                models_list,
+                                reply_context=reply_context,
+                            )
                             reply_to = msg_id if chat_type in ("group", "supergroup") else None
 
                         send_telegram_message(
